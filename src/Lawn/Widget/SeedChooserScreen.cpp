@@ -753,7 +753,7 @@ void SeedChooserScreen::ButtonDepress(int theId)
 		mMenuButton->mIsOver = false;
 		mMenuButton->mIsDown = false;
 		UpdateCursor();
-		mApp->DoNewOptions(false);
+		mApp->DoNewOptions(false, false);
 	}
 	else if (mApp->GetSeedsAvailable() >= mBoard->mSeedBank->mNumPackets)
 	{

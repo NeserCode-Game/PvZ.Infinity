@@ -34,14 +34,17 @@
 #include "widget/Slider.h"
 #include "widget/Checkbox.h"
 #include "../../PvzpLib/PvzpStringFile.h"
+#include "../../LanguageSettings.h"
+#include "../../SexyAppFramework/FileSystem.h"
 
 using namespace Sexy;
 
-NewOptionsDialog::NewOptionsDialog(LawnApp* theApp, bool theFromGameSelector) :
+NewOptionsDialog::NewOptionsDialog(LawnApp* theApp, bool theFromGameSelector, bool theAllowLanguageSwitch) :
 	Dialog(nullptr, nullptr, Dialogs::DIALOG_NEWOPTIONS, true, "Options", "", "", Dialog::BUTTONS_NONE)
 {
 	mApp = theApp;
 	mFromGameSelector = theFromGameSelector;
+	mAllowLanguageSwitch = theAllowLanguageSwitch;
 	SetButtonTextColor(Color(255, 255, 100));
 	mAlmanacButton = MakeButton(NewOptionsDialog::NewOptionsDialog_Almanac, this, "[VIEW_ALMANAC_BUTTON]");
 	mRestartButton = MakeButton(NewOptionsDialog::NewOptionsDialog_Restart, this, "[RESTART_LEVEL]");
@@ -77,6 +80,8 @@ NewOptionsDialog::NewOptionsDialog(LawnApp* theApp, bool theFromGameSelector) :
 
 	mFullscreenCheckbox = MakeNewCheckbox(NewOptionsDialog::NewOptionsDialog_Fullscreen, this, !theApp->mIsWindowed);
 	mHardwareAccelerationCheckbox = MakeNewCheckbox(NewOptionsDialog::NewOptionsDialog_HardwareAcceleration, this, theApp->Is3DAccelerated());
+	mLanguageButton = MakeButton(NewOptionsDialog::NewOptionsDialog_Language, this, GetLanguageButtonLabel());
+	mLanguageButton->SetVisible(mAllowLanguageSwitch);
 
 	if (mFromGameSelector)
 	{
@@ -130,6 +135,7 @@ void NewOptionsDialog::AddedToManager(Sexy::WidgetManager* theWidgetManager)
 	AddWidget(mHardwareAccelerationCheckbox.get());
 	AddWidget(mFullscreenCheckbox.get());
 	AddWidget(mBackToGameButton.get());
+	AddWidget(mLanguageButton.get());
 }
 
 void NewOptionsDialog::RemovedFromManager(Sexy::WidgetManager* theWidgetManager)
@@ -142,6 +148,7 @@ void NewOptionsDialog::RemovedFromManager(Sexy::WidgetManager* theWidgetManager)
 	RemoveWidget(mHardwareAccelerationCheckbox.get());
 	RemoveWidget(mBackToMainButton.get());
 	RemoveWidget(mBackToGameButton.get());
+	RemoveWidget(mLanguageButton.get());
 	RemoveWidget(mRestartButton.get());
 }
 
@@ -155,6 +162,7 @@ void NewOptionsDialog::Resize(int theX, int theY, int theWidth, int theHeight)
 	mAlmanacButton->Resize(107, 241, 209, 46);
 	mRestartButton->Resize(mAlmanacButton->mX, mAlmanacButton->mY + 43, 209, 46);
 	mBackToMainButton->Resize(mRestartButton->mX, mRestartButton->mY + 43, 209, 46);
+	mLanguageButton->Resize(107, 284, 209, 46);
 	mBackToGameButton->Resize(30, 381, mBackToGameButton->mWidth, mBackToGameButton->mHeight);
 
 	if (mFromGameSelector)
@@ -174,6 +182,8 @@ void NewOptionsDialog::Resize(int theX, int theY, int theWidth, int theHeight)
 void NewOptionsDialog::Draw(Sexy::Graphics* g)
 {
 	g->DrawImage(IMAGE_OPTIONS_MENUBACK, 0, 0);
+	if (mAllowLanguageSwitch)
+		mLanguageButton->SetLabel(GetLanguageButtonLabel());
 
 	int aMusicOffset = 0;
 	int aSfxOffset = 0;
@@ -199,6 +209,19 @@ void NewOptionsDialog::Draw(Sexy::Graphics* g)
 	PvzpDrawString(g, mApp->GetString("OPTIONS_FULL_SCREEN", "Full Screen"), aCheckboxLabelsX, 229 + aFullScreenOffset, FONT_DWARVENTODCRAFT18, aTextColor, DrawStringJustification::DS_ALIGN_RIGHT);
 	if (aFontScale != 1.0f)
 		g->SetScale(1.0f, 1.0f, 0.0f, 0.0f);
+}
+
+std::string NewOptionsDialog::GetLanguageButtonLabel() const
+{
+	std::string aValue;
+	const Pvzp::GameLanguage aResourceLanguage = Pvzp::GetLanguageFromResourcePath(std::filesystem::path(Sexy::GetResourceFolder()));
+	if (mApp->RegistryReadString("Language", &aValue))
+	{
+		const Pvzp::GameLanguage aSavedLanguage = Pvzp::GetConfiguredLanguage(aValue);
+		if (aSavedLanguage != aResourceLanguage)
+			return Pvzp::GameLanguageButtonLabel(aResourceLanguage);
+	}
+	return Pvzp::GameLanguageButtonLabel(aResourceLanguage);
 }
 
 void NewOptionsDialog::SliderVal(int theId, double theVal)
@@ -309,6 +332,74 @@ void NewOptionsDialog::ButtonDepress(int theId)
 
 	switch (theId)
 	{
+	case NewOptionsDialog::NewOptionsDialog_Language:
+	{
+		if (!mAllowLanguageSwitch)
+			break;
+
+		const Pvzp::GameLanguage aResourceLanguage = Pvzp::GetLanguageFromResourcePath(
+			std::filesystem::path(Sexy::GetResourceFolder()));
+		const Pvzp::GameLanguage aTargetLanguage = aResourceLanguage == Pvzp::GameLanguage::Chinese
+			? Pvzp::GameLanguage::English
+			: Pvzp::GameLanguage::Chinese;
+
+		LawnDialog* aDialog = (LawnDialog*)mApp->DoDialog(
+			Dialogs::DIALOG_INFO,
+			true,
+			Pvzp::GameLanguageSwitchDialogTitle(aResourceLanguage),
+			Pvzp::GameLanguageSwitchDialogBody(aResourceLanguage),
+			"",
+			Dialog::BUTTONS_YES_NO);
+		if (aDialog->WaitForResult(true) != Dialog::ID_YES)
+			break;
+
+		if (mApp->IsDebuggerAttached())
+		{
+			if (!mApp->WriteLanguageSetting(aTargetLanguage))
+			{
+				mApp->DoDialog(
+					Dialogs::DIALOG_INFO,
+					true,
+					Pvzp::GameLanguageSwitchDialogTitle(aResourceLanguage),
+					Pvzp::GameLanguageRestartErrorBody(aResourceLanguage),
+					"[DIALOG_BUTTON_OK]",
+					Dialog::BUTTONS_FOOTER);
+				break;
+			}
+			mApp->DoDialog(
+				Dialogs::DIALOG_INFO,
+				true,
+				Pvzp::GameLanguageSwitchDialogTitle(aResourceLanguage),
+				Pvzp::GameLanguageDebugNoticeBody(aResourceLanguage),
+				"[DIALOG_BUTTON_OK]",
+				Dialog::BUTTONS_FOOTER);
+			break;
+		}
+
+		if (!mApp->WriteLanguageSetting(aTargetLanguage))
+		{
+			mApp->DoDialog(
+				Dialogs::DIALOG_INFO,
+				true,
+				Pvzp::GameLanguageSwitchDialogTitle(aResourceLanguage),
+				Pvzp::GameLanguageRestartErrorBody(aResourceLanguage),
+				"[DIALOG_BUTTON_OK]",
+				Dialog::BUTTONS_FOOTER);
+			break;
+		}
+		if (!mApp->SwitchLanguageAndRestart(aTargetLanguage))
+		{
+			mApp->DoDialog(
+				Dialogs::DIALOG_INFO,
+				true,
+				Pvzp::GameLanguageSwitchDialogTitle(aResourceLanguage),
+				Pvzp::GameLanguageRestartErrorBody(aResourceLanguage),
+				"[DIALOG_BUTTON_OK]",
+				Dialog::BUTTONS_FOOTER);
+		}
+		break;
+	}
+
 	case NewOptionsDialog::NewOptionsDialog_Almanac:
 	{
 		AlmanacDialog* aDialog = mApp->DoAlmanacDialog(SeedType::SEED_NONE, ZombieType::ZOMBIE_INVALID);

@@ -4623,7 +4623,7 @@ void Board::MouseUp(int x, int y, int theClickCount)
 			else if (mApp->mGameMode != GAMEMODE_CHALLENGE_ZEN_GARDEN && mApp->mGameMode != GAMEMODE_TREE_OF_WISDOM && mApp->mGameMode != GAMEMODE_UPSELL)
 			{
 				mApp->PlaySample(Sexy::SOUND_PAUSE);
-				mApp->DoNewOptions(false);
+				mApp->DoNewOptions(false, false);
 			}
 			else
 			{
@@ -7729,7 +7729,7 @@ void Board::KeyDown(KeyCode theKey)
 		}
 		else if (CanInteractWithBoardButtons() && mApp->mGameScene != GameScenes::SCENE_ZOMBIES_WON)
 		{
-			mApp->DoNewOptions(false);
+			mApp->DoNewOptions(false, false);
 		}
 	}
 }
@@ -7960,7 +7960,7 @@ void Board::KeyChar(char theChar)
 
 	if (theChar == '<')
 	{
-		mApp->DoNewOptions(false);
+		mApp->DoNewOptions(false, false);
 	}
 	else if (theChar == 'l')
 	{
