@@ -405,6 +405,7 @@ gdb_run
 gdb_run-start
 main.pak
 main.unpak
+zh_CN/
 tools/res/
 tools/res-bak/
 tools/run/
@@ -416,6 +417,17 @@ build-*/
 # AI agent tooling
 # Vendor-neutral agent skills & config
 .agents/
+# Local plans, runtime assets, and verification artifacts
+.agent/
+docs/superpowers/
+
+# Local game resources
+/pak/
+
+# Local Windows-only working files
+.clangd.user
+CMakePresets.local.json
+CMakeSettings.local.json
 # Claude Code
 .claude/
 # OpenAI Codex CLI
