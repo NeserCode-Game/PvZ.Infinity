@@ -75,6 +75,14 @@
 #include <algorithm>
 #include <memory>
 #include <iterator>
+#include <filesystem>
+#include <vector>
+#include "LanguageSettings.h"
+
+#if defined(_WIN32)
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 #include "widget/Checkbox.h"
 #include "widget/Dialog.h"
@@ -325,6 +333,82 @@ void LawnApp::WriteToRegistry()
 	}
 
 	SexyAppBase::WriteToRegistry();
+}
+
+bool LawnApp::SwitchLanguageAndRestart(Pvzp::GameLanguage theTargetLanguage)
+{
+#if defined(_WIN32)
+	wchar_t aModulePath[MAX_PATH] = {};
+	const DWORD aLength = GetModuleFileNameW(nullptr, aModulePath, MAX_PATH);
+	if (aLength == 0 || aLength >= MAX_PATH)
+		return false;
+
+	const std::filesystem::path aExecutable(aModulePath);
+	const std::filesystem::path aRepositoryRoot = Pvzp::FindRepositoryRoot(aExecutable);
+	if (aRepositoryRoot.empty())
+		return false;
+	const std::filesystem::path aResourceRoot = Pvzp::GetLanguageResourceRoot(theTargetLanguage, aRepositoryRoot);
+	if (!Pvzp::IsValidResourceRoot(aResourceRoot))
+		return false;
+
+	std::wstring aCommandLine = L"\"" + aExecutable.wstring() + L"\" -resdir \"" + aResourceRoot.wstring() + L"\" -windowed";
+	for (int i = 1; i < mArgc; ++i)
+	{
+		std::string_view anArgument = mArgv[i];
+		if (anArgument == "-resdir")
+		{
+			++i;
+			continue;
+		}
+		if (anArgument == "-windowed")
+			continue;
+		aCommandLine += L" \"";
+		aCommandLine += std::wstring(anArgument.begin(), anArgument.end());
+		aCommandLine += L"\"";
+	}
+
+	STARTUPINFOW aStartupInfo{};
+	aStartupInfo.cb = sizeof(aStartupInfo);
+	PROCESS_INFORMATION aProcessInfo{};
+	std::vector<wchar_t> aCommandLineBuffer(aCommandLine.begin(), aCommandLine.end());
+	aCommandLineBuffer.push_back(L'\0');
+	const BOOL aCreated = CreateProcessW(
+		aExecutable.c_str(),
+		aCommandLineBuffer.data(),
+		nullptr,
+		nullptr,
+		FALSE,
+		0,
+		nullptr,
+		aExecutable.parent_path().c_str(),
+		&aStartupInfo,
+		&aProcessInfo);
+	if (!aCreated)
+		return false;
+	CloseHandle(aProcessInfo.hThread);
+	CloseHandle(aProcessInfo.hProcess);
+	DoExit(0);
+	return true;
+#else
+	return false;
+#endif
+}
+
+bool LawnApp::WriteLanguageSetting(Pvzp::GameLanguage theLanguage)
+{
+	if (!RegistryWriteString("Language", Pvzp::GameLanguageToRegistry(theLanguage)))
+		return false;
+	WriteToRegistry();
+	return true;
+}
+
+bool LawnApp::IsDebuggerAttached() const
+{
+#if defined(_WIN32)
+	return IsDebuggerPresent() != FALSE;
+#else
+	return false;
+#endif
 }
 
 void LawnApp::ReadFromRegistry()
@@ -613,11 +697,11 @@ void LawnApp::DoConfirmBackToMain()
 	//aDialog->CalcSize(0, 0);
 }
 
-void LawnApp::DoNewOptions(bool theFromGameSelector)
+void LawnApp::DoNewOptions(bool theFromGameSelector, bool theAllowLanguageSwitch)
 {
 	//FinishModelessDialogs();
 
-	NewOptionsDialog* aDialog = new NewOptionsDialog(this, theFromGameSelector);
+	NewOptionsDialog* aDialog = new NewOptionsDialog(this, theFromGameSelector, theAllowLanguageSwitch);
 	CenterDialog(aDialog, IMAGE_OPTIONS_MENUBACK->mWidth, IMAGE_OPTIONS_MENUBACK->mHeight);
 	AddDialog(Dialogs::DIALOG_NEWOPTIONS, aDialog);
 	mWidgetManager->SetFocus(aDialog);

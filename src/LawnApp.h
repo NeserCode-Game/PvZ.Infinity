@@ -23,6 +23,7 @@
 #define PVZP_LAWNAPP_H
 
 #include "ConstEnums.h"
+#include "LanguageSettings.h"
 #include "SexyAppFramework/SexyApp.h"
 #include "PvzpLib/PvzpFoley.h"
 #include <memory>
@@ -143,6 +144,9 @@ public:
 	~LawnApp() override;
 
 	bool							KillNewOptionsDialog();
+	bool							SwitchLanguageAndRestart(Pvzp::GameLanguage theTargetLanguage);
+	bool							WriteLanguageSetting(Pvzp::GameLanguage theLanguage);
+	bool							IsDebuggerAttached() const;
 	void							GotFocus() override;
 	void							LostFocus() override;
 	void							InitHook() override;
@@ -189,7 +193,7 @@ public:
 	void							DoHighScoreDialog();
 	void							DoBackToMain();
 	void							DoConfirmBackToMain();
-	void							DoNewOptions(bool theFromGameSelector);
+	void							DoNewOptions(bool theFromGameSelector, bool theAllowLanguageSwitch = true);
 	void							ShowZombatarTOS();
 	void							DoRegister();
 	void							DoRegisterError();

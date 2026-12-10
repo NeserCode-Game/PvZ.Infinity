@@ -49,6 +49,7 @@ protected:
 		NewOptionsDialog_SoundVolume,
 		NewOptionsDialog_Fullscreen,
 		NewOptionsDialog_HardwareAcceleration,
+		NewOptionsDialog_Language,
 	};
 
 public:
@@ -57,15 +58,18 @@ public:
 	std::unique_ptr<Sexy::Slider>		mSfxVolumeSlider;
 	std::unique_ptr<Sexy::Checkbox>		mFullscreenCheckbox;
 	std::unique_ptr<Sexy::Checkbox>		mHardwareAccelerationCheckbox;
+	std::unique_ptr<LawnStoneButton>	mLanguageButton;
 	std::unique_ptr<LawnStoneButton>	mAlmanacButton;
 	std::unique_ptr<LawnStoneButton>	mBackToMainButton;
 	std::unique_ptr<LawnStoneButton>	mRestartButton;
 	std::unique_ptr<NewLawnButton>		mBackToGameButton;
 	bool								mFromGameSelector;
+	bool								mAllowLanguageSwitch;
 
 public:
-	NewOptionsDialog(LawnApp* theApp, bool theFromGameSelector);
+	NewOptionsDialog(LawnApp* theApp, bool theFromGameSelector, bool theAllowLanguageSwitch = true);
 	~NewOptionsDialog() override;
+	std::string					GetLanguageButtonLabel() const;
 
 	int						GetPreferredHeight(int theWidth) override;
 	void					AddedToManager(Sexy::WidgetManager* theWidgetManager) override;

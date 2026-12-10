@@ -53,6 +53,11 @@
 #elif defined(__EMSCRIPTEN__)
 #include <emscripten.h>
 #include <emscripten/html5.h>
+#elif defined(_WIN32)
+#define NOMINMAX
+#undef interface
+#include <windows.h>
+#undef interface
 #endif
 
 #include "SexyAppBase.h"
@@ -73,6 +78,7 @@
 #include "misc/PerfTimer.h"
 #include "misc/MTRand.h"
 #include "misc/ResourceManager.h"
+#include "misc/Log.h"
 #include "sound/SDLMusicInterface.h"
 #include <mutex>
 #include "misc/Debug.h"
@@ -80,11 +86,16 @@
 #include "sound/DummyMusicInterface.h"
 #include "misc/RegEmu.h"
 #include "graphics/Graphics.h"
+#include "../../../LanguageSettings.h"
 
 using namespace Sexy;
 
 constexpr int DEMO_FILE_ID = 0x42BEEF78;
 constexpr int DEMO_VERSION = 6; // v6: text input is recorded as UTF-8 (DEMO_KEY_TEXT)
+
+#if defined(_WIN32)
+static std::string ReadConfiguredLanguageEarly();
+#endif
 
 SexyAppBase* Sexy::gSexyAppBase = nullptr;
 
@@ -348,6 +359,7 @@ SexyAppBase::SexyAppBase()
 	mDemoFileName = mDemoPrefix + ".dmo";
 	mHasCustomDemoFile = false;
 	mDemoRecordFileLimit = 0;
+	mRegKey = "PopCap\\PlantsVsZombies";
 	mDemoPlayIndex = 0;
 	mPlayingDemoBuffer = false;
 	mManualShutdown = false;
@@ -1292,11 +1304,19 @@ void SexyAppBase::ReadFromRegistry()
 {
 	mReadFromRegistry = true;
 	mRegKey = GetString("RegistryKey", mRegKey);
+	if (mRegKey.empty())
+		mRegKey = "PopCap\\PlantsVsZombies";
 
 	if (mRegKey.length() == 0)
 		return;
 
 	regemu::SetRegFile(GetAppDataPath("registry.regemu"));
+#if defined(_WIN32)
+		std::string aConfiguredLanguage = ReadConfiguredLanguageEarly();
+#else
+	std::string aConfiguredLanguage = "en";
+#endif
+	RegistryWriteString("Language", aConfiguredLanguage);
 
 	int anInt;
 	if (RegistryReadInteger("MusicVolume", &anInt))
@@ -2834,6 +2854,25 @@ bool SexyAppBase::LoadProperties(const std::string& theFileName, bool required, 
 	Buffer aBuffer;
 	if (!ReadBufferFromFile(theFileName, &aBuffer))
 	{
+		if (theFileName.rfind("properties/", 0) == 0)
+		{
+			const std::filesystem::path aRepositoryRoot = Pvzp::FindRepositoryRoot(
+				std::filesystem::absolute(std::filesystem::path(mResourceDir)));
+			if (!aRepositoryRoot.empty())
+			{
+				const std::string aFallbackFileName = PathToU8(aRepositoryRoot / "pak" / theFileName);
+				if (ReadBufferFromFile(aFallbackFileName, &aBuffer))
+				{
+					PropertiesParser aFallbackParser(this);
+					if (!aFallbackParser.ParsePropertiesBuffer(aBuffer))
+					{
+						Popup(aFallbackParser.GetErrorText());
+						return false;
+					}
+					return true;
+				}
+			}
+		}
 		if (!required)
 			return true;
 		else
@@ -3058,8 +3097,67 @@ static bool ParamTakesValue(std::string_view theParamName)
 	return std::ranges::find(kValueParams, theParamName) != std::end(kValueParams);
 }
 
+#if defined(_WIN32)
+static std::filesystem::path GetEarlyAppDataFolder()
+{
+	char* aPrefPath = SDL_GetPrefPath("io.github.wszqkzqk", "PvZPortable");
+	if (aPrefPath == nullptr)
+		return {};
+	std::filesystem::path aPath(aPrefPath);
+	SDL_free(aPrefPath);
+	return aPath;
+}
+
+static bool ReadEarlyLanguageSetting(const std::string& theRegFile, std::string* theLanguage)
+{
+	if (theRegFile.empty())
+		return false;
+
+	regemu::SetRegFile(theRegFile);
+	uint32_t aType = 0;
+	uint8_t aBuffer[128] = {};
+	uint32_t aLength = sizeof(aBuffer);
+	bool aFound = false;
+	for (const std::string_view aKey : { "SOFTWARE\\PopCap\\PlantsVsZombies", "SOFTWARE/PopCap/PlantsVsZombies" })
+	{
+		aLength = sizeof(aBuffer);
+		std::string aKeyName(aKey);
+		std::replace(aKeyName.begin(), aKeyName.end(), '\\', '/');
+		if (regemu::RegistryRead(aKeyName, "Language", &aType, aBuffer, &aLength) && aType == regemu::REGEMU_SZ)
+		{
+			aFound = true;
+			break;
+		}
+	}
+	if (!aFound)
+		return false;
+	if (aLength == 0 || aLength > sizeof(aBuffer))
+		return false;
+	while (aLength > 0 && aBuffer[aLength - 1] == '\0')
+		--aLength;
+	theLanguage->assign(reinterpret_cast<const char*>(aBuffer), aLength);
+	return true;
+}
+#endif
+
+#if defined(_WIN32)
+static std::string ReadConfiguredLanguageEarly()
+{
+	std::string aLanguageValue;
+	if (ReadEarlyLanguageSetting(gSexyAppBase->mEarlyRegFile, &aLanguageValue))
+		return Pvzp::GameLanguageToRegistry(Pvzp::GetConfiguredLanguage(aLanguageValue));
+	return "en";
+}
+#endif
+
 void SexyAppBase::DoParseCmdLine()
 {
+	bool aHasResourceDir = false;
+	{
+		const std::filesystem::path aPrefPath = GetEarlyAppDataFolder();
+		if (!aPrefPath.empty())
+			mEarlyRegFile = PathToU8(aPrefPath / "registry.regemu");
+	}
 	if (mArgv != nullptr)
 	{
 		for (int i = 1; i < mArgc; i++)
@@ -3078,9 +3176,70 @@ void SexyAppBase::DoParseCmdLine()
 				aValue = mArgv[++i];
 			}
 
+			if (aParam == "-resdir" && !aValue.empty())
+				aHasResourceDir = true;
+
 			HandleCmdLineParam(aParam, aValue);
 		}
 	}
+
+#if defined(_WIN32)
+	if (!aHasResourceDir)
+	{
+		std::filesystem::path aRepositoryRoot;
+		{
+			wchar_t aModulePath[MAX_PATH] = {};
+			DWORD aLength = GetModuleFileNameW(nullptr, aModulePath, MAX_PATH);
+			std::filesystem::path aStartPath;
+			if (aLength > 0 && aLength < MAX_PATH)
+				aStartPath = std::filesystem::path(aModulePath);
+			else
+				aStartPath = std::filesystem::absolute(std::filesystem::path(mResourceDir));
+			aRepositoryRoot = Pvzp::FindRepositoryRoot(aStartPath);
+		}
+		if (aRepositoryRoot.empty())
+			aRepositoryRoot = std::filesystem::absolute(std::filesystem::path(mResourceDir));
+
+		std::string aSavedLanguage;
+		if (ReadEarlyLanguageSetting(mEarlyRegFile, &aSavedLanguage))
+		{
+			Pvzp::GameLanguage aLanguage = Pvzp::GetConfiguredLanguage(aSavedLanguage);
+			std::filesystem::path aRoot = Pvzp::GetLanguageResourceRoot(aLanguage, aRepositoryRoot);
+			if (Pvzp::IsValidResourceRoot(aRoot))
+			{
+				SetResourceFolder(PathToU8(aRoot));
+				mResourceDir = PathToU8(aRoot);
+			}
+			else
+				LogErrorLn("Language root is invalid: {}", PathToU8(aRoot));
+		}
+		Sexy::LogInfoLn("Resource root: {}", mResourceDir);
+
+		if (!Pvzp::IsValidResourceRoot(std::filesystem::path(mResourceDir)))
+		{
+			std::filesystem::path aDirectory = std::filesystem::absolute(std::filesystem::path(mResourceDir));
+			for (int depth = 0; depth < 6 && aDirectory.has_parent_path(); ++depth)
+			{
+				const std::filesystem::path aPakDirectory = aDirectory / "pak";
+				const std::filesystem::path aManifest = aPakDirectory / "properties" / "resources.xml";
+				if (std::filesystem::is_regular_file(aPakDirectory / "main.pak") &&
+					std::filesystem::is_regular_file(aManifest) &&
+					std::filesystem::is_directory(aPakDirectory / "properties"))
+				{
+					SetResourceFolder(PathToU8(aPakDirectory));
+					mResourceDir = PathToU8(aPakDirectory);
+					break;
+				}
+				if (aDirectory == aDirectory.parent_path())
+					break;
+				aDirectory = aDirectory.parent_path();
+			}
+		}
+
+		if (Pvzp::IsValidResourceRoot(std::filesystem::path(mResourceDir)))
+			mForceWindowed = true;
+	}
+#endif
 
 	// Resolve the demo file only after all params are parsed, so explicit files win regardless of order
 	if (mPlayingDemoBuffer && !mHasCustomDemoFile)
@@ -3158,6 +3317,10 @@ void SexyAppBase::HandleCmdLineParam(std::string_view theParamName, std::string_
 	{
 		mIsScreenSaver = true;
 	}
+	else if (theParamName == "-windowed")
+	{
+		mForceWindowed = true;
+	}
 	else if (theParamName == "-resdir")
 	{
 		mResourceDir = std::string(theParamValue);
@@ -3165,6 +3328,7 @@ void SexyAppBase::HandleCmdLineParam(std::string_view theParamName, std::string_
 	else if (theParamName == "-savedir")
 	{
 		mCustomSaveDir = std::string(theParamValue);
+		mEarlyRegFile = PathToU8(std::filesystem::path(mCustomSaveDir) / "registry.regemu");
 	}
 	else
 	{
@@ -3274,6 +3438,9 @@ void SexyAppBase::Init()
 
 	if (!mCmdLineParsed)
 		mCmdLineParsed = true;
+
+	if (mForceWindowed)
+		mIsWindowed = true;
 
 	if (IsScreenSaver())
 		mOnlyAllowOneCopyToRun = false;
